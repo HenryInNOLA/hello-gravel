@@ -62,6 +62,8 @@ const PAL = {
   gravel: '#9c9c9c',
   gravelHi:'#cfcfcf',
   gravelLo:'#6b6b6b',
+  gold:   '#ffd700',
+  goldHi: '#fff3a0',
   white:  '#f4f4f4',
 };
 
@@ -130,6 +132,8 @@ const Audio2 = {
   sfxMove()  { this.blip(80, 0.05, 'triangle', 0.25); },
   sfxGameOver(){ [659,494,392,262].forEach((f,i)=>setTimeout(()=>this.blip(f,0.22,'square',0.4),i*160)); },
   sfxCrash(){ this.noise(0.3,0.6); this.blip(120,0.25,'square',0.4,-80); this.blip(70,0.3,'triangle',0.4,-30); },
+  sfxGold(){ [659,880,1047].forEach((f,i)=>setTimeout(()=>this.blip(f,0.10,'square',0.45),i*50)); },
+  sfxGoldBig(){ [523,659,880,1047,1319,1568].forEach((f,i)=>setTimeout(()=>this.blip(f,0.13,'square',0.5),i*70)); },
   // rock drum kit
   kick(){ this.blip(64, 0.12, 'sine', 0.55, -34); },
   snare(){ this.noise(0.09, 0.38); this.blip(180, 0.06, 'triangle', 0.18, -60); },
@@ -234,6 +238,7 @@ const G = {
   truck: null,
   enemies: null,
   enemiesWoke: false,
+  pop: null,
   rocks: [],
   house: { x: 14, y: 14, w: 40, h: 40 },
   score: 0,
@@ -248,7 +253,7 @@ const G = {
 
 function freshTruck() {
   return { x: 44, y: 184, w: 22, h: 14, speed: 70, dir: 1, load: 0, cap: 3,
-           dumping: 0, dumpCooldown: 0, moveSfx: 0, stun: 0, hitCd: 0 };
+           dumping: 0, dumpCooldown: 0, moveSfx: 0, stun: 0, hitCd: 0, gold: false };
 }
 
 // STEAMROLLERS — each patrols one lane at constant speed, opposite directions.
@@ -284,6 +289,10 @@ function spawnRocks(n) {
     } while (!ok && tries < 50);
     G.rocks.push({ x: rx, y: ry, size: Math.round(rand(6, 10)) });
   }
+  // ~30% of fields contain one rare GOLDEN rock (delivering it doubles your score)
+  if (G.rocks.length && rng() < 0.3) {
+    G.rocks[Math.floor(rng() * G.rocks.length)].gold = true;
+  }
 }
 
 function startRun(attract) {
@@ -296,6 +305,7 @@ function startRun(attract) {
   G.timeLeft = RUN_SECONDS;
   G.particles = [];
   G.shake = 0;
+  G.pop = null;
   G.t = 0;
   spawnRocks(6);
   G.scene = attract ? 'attract' : 'play';
@@ -433,8 +443,13 @@ function updatePlay(dt) {
       const r = G.rocks[i];
       if (aabb(t.x,t.y,t.w,t.h,r.x,r.y,r.size,r.size)) {
         G.rocks.splice(i, 1); t.load++;
-        Audio2.sfxScoop();
-        for (let p = 0; p < 6; p++) addParticle(r.x+r.size/2, r.y, rand(-30,30), rand(-50,-10), 0.4, PAL.gravelHi);
+        if (r.gold) {
+          t.gold = true; Audio2.sfxGold();
+          for (let p = 0; p < 10; p++) addParticle(r.x+r.size/2, r.y, rand(-40,40), rand(-60,-10), 0.5, PAL.goldHi);
+        } else {
+          Audio2.sfxScoop();
+          for (let p = 0; p < 6; p++) addParticle(r.x+r.size/2, r.y, rand(-30,30), rand(-50,-10), 0.4, PAL.gravelHi);
+        }
         if (t.load >= t.cap) break;
       }
     }
@@ -459,6 +474,12 @@ function updatePlay(dt) {
       G.shake = 4;
       const hx = G.house.x + G.house.w/2, hy = G.house.y + G.house.h - 4;
       for (let p = 0; p < 14; p++) addParticle(hx, hy, rand(-50,50), rand(-70,-10), rand(0.5,0.9), PAL.gravel);
+      if (t.gold) { // GOLDEN rock delivered -> double the whole score
+        G.score *= 2; t.gold = false;
+        Audio2.sfxGoldBig(); G.shake = 7;
+        G.pop = { text: 'x2 DOUBLE!', x: hx, y: G.house.y + G.house.h, life: 1.4 };
+        for (let p = 0; p < 24; p++) addParticle(hx, hy, rand(-80,80), rand(-110,-20), rand(0.6,1.1), rng()<0.5?PAL.gold:PAL.goldHi);
+      }
       t.load = 0;
     }
     if (t.dumping < 0) t.dumping = 0;
@@ -468,6 +489,7 @@ function updatePlay(dt) {
 
   updateEnemies(dt);
   updateParticles(dt);
+  if (G.pop) { G.pop.life -= dt; G.pop.y -= 12 * dt; if (G.pop.life <= 0) G.pop = null; }
   if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 18);
 }
 
@@ -501,11 +523,11 @@ function updateEnemies(dt) {
       let kx = (t.x+t.w/2)-(e.x+e.w/2), ky = (t.y+t.h/2)-(e.y+e.h/2); const kl = Math.hypot(kx,ky)||1;
       t.x = Math.max(2, Math.min(VW - t.w - 2, t.x + kx/kl*12));
       t.y = Math.max(20, Math.min(VH - t.h - 12, t.y + ky/kl*14));
-      // spill the load you were carrying
+      // spill the load you were carrying — including the golden rock if you had it
       if (t.load > 0) {
         for (let p = 0; p < t.load*5; p++)
-          addParticle(t.x+t.w/2, t.y+t.h/2, rand(-80,80), rand(-100,-10), rand(0.4,0.8), PAL.gravel);
-        t.load = 0;
+          addParticle(t.x+t.w/2, t.y+t.h/2, rand(-80,80), rand(-100,-10), rand(0.4,0.8), t.gold && p < 6 ? PAL.gold : PAL.gravel);
+        t.load = 0; t.gold = false;
       }
     }
   }
@@ -552,6 +574,13 @@ function drawHouse() {
 }
 
 function drawRock(r){
+  if (r.gold) {
+    px(r.x,r.y+2,r.size,r.size-2,PAL.gold);
+    px(r.x+1,r.y,r.size-2,3,PAL.goldHi);
+    px(r.x,r.y+r.size-2,r.size,2,PAL.truckS);
+    if ((G.t*5|0)%2===0) px(r.x+r.size-2, r.y-2, 2, 2, PAL.white); // sparkle
+    return;
+  }
   px(r.x,r.y+2,r.size,r.size-2,PAL.gravel);
   px(r.x+1,r.y,r.size-2,3,PAL.gravelHi);
   px(r.x,r.y+r.size-2,r.size,2,PAL.gravelLo);
@@ -569,7 +598,7 @@ function drawTruck() {
   const tilt = t.dumping>0 ? Math.sin((1-t.dumping/0.6)*Math.PI)*4 : 0;
   px(0,2-tilt,w-8,h-4,PAL.truckS);
   px(1,3-tilt,w-10,h-6,PAL.truck);
-  for (let i=0;i<load;i++) px(2+i*5,1-tilt,4,4,PAL.gravel);
+  for (let i=0;i<load;i++) px(2+i*5,1-tilt,4,4, (t.gold && i===0) ? PAL.gold : PAL.gravel);
   // cab
   px(w-9,0,9,h-2,PAL.truckS);
   px(w-8,1,7,h-4,PAL.blue);
@@ -746,6 +775,7 @@ function render() {
     // truck flickers while invulnerable right after a hit
     if (!(G.truck.hitCd > 0 && (G.t*16|0)%2===0)) drawTruck();
     drawParticles();
+    if (G.pop) text(G.pop.text, G.pop.x, G.pop.y, blink(0.1) ? PAL.gold : PAL.goldHi, 1, true);
     drawHUD();
     if (G.scene==='attract' && blink(0.5)) text('DEMO', VW/2, 120, PAL.white, 2, true);
   }
