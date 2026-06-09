@@ -277,7 +277,7 @@ function freshEnemies() {
   ];
 }
 
-function spawnRocks(n) {
+function spawnRocks(n, forceGold) {
   G.rocks = [];
   const H = G.house;
   for (let i = 0; i < n; i++) {
@@ -289,8 +289,9 @@ function spawnRocks(n) {
     } while (!ok && tries < 50);
     G.rocks.push({ x: rx, y: ry, size: Math.round(rand(6, 10)) });
   }
-  // ~30% of fields contain one rare GOLDEN rock (delivering it doubles your score)
-  if (G.rocks.length && rng() < 0.3) {
+  // GOLDEN rock (delivering it doubles your score): guaranteed in the opening
+  // field, ~45% chance in later fields, so there's always one to chase.
+  if (G.rocks.length && (forceGold || rng() < 0.45)) {
     G.rocks[Math.floor(rng() * G.rocks.length)].gold = true;
   }
 }
@@ -307,7 +308,7 @@ function startRun(attract) {
   G.shake = 0;
   G.pop = null;
   G.t = 0;
-  spawnRocks(6);
+  spawnRocks(6, true); // opening field always has a golden rock to find
   G.scene = attract ? 'attract' : 'play';
   if (!attract) { Audio2.playMusic('play'); Audio2.sfxStart(); }
   else Audio2.playMusic('play');
